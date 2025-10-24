@@ -73,8 +73,15 @@ npm run start:dev
 ```bash
 cd client_flutter
 flutter pub get
-flutter run -d web
+flutter run -d chrome
 ```
+
+### 🎮 AI Demo Mode
+Click **"🎮 Play with AI"** for instant offline gameplay:
+- No server setup required
+- 4 AI opponents with realistic behaviors  
+- Full game simulation
+- Perfect for testing and demonstrations
 
 ### Database Setup
 ```sql

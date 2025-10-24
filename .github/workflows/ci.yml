@@ -1,0 +1,358 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  NODE_VERSION: '18.x'
+  FLUTTER_VERSION: '3.13.x'
+
+jobs:
+  test-server:
+    name: Test Server
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: shing_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install server dependencies
+        working-directory: ./server
+        run: npm ci
+
+      - name: Run server linting
+        working-directory: ./server
+        run: npm run lint
+
+      - name: Run server type checking
+        working-directory: ./server
+        run: npm run typecheck
+
+      - name: Run server unit tests
+        working-directory: ./server
+        run: npm run test:cov
+        env:
+          POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/shing_test
+          REDIS_URL: redis://localhost:6379
+          JWT_SECRET: test-secret-key
+          NODE_ENV: test
+
+      - name: Run server integration tests
+        working-directory: ./server
+        run: npm run test:e2e
+        env:
+          POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/shing_test
+          REDIS_URL: redis://localhost:6379
+          JWT_SECRET: test-secret-key
+          NODE_ENV: test
+
+      - name: Upload server coverage
+        uses: codecov/codecov-action@v3
+        with:
+          file: ./server/coverage/lcov.info
+          flags: server
+
+  test-client:
+    name: Test Flutter Client
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+
+      - name: Get Flutter dependencies
+        working-directory: ./client_flutter
+        run: flutter pub get
+
+      - name: Analyze Flutter code
+        working-directory: ./client_flutter
+        run: flutter analyze
+
+      - name: Run Flutter tests
+        working-directory: ./client_flutter
+        run: flutter test --coverage
+
+      - name: Upload client coverage
+        uses: codecov/codecov-action@v3
+        with:
+          file: ./client_flutter/coverage/lcov.info
+          flags: client
+
+  build-server:
+    name: Build Server
+    needs: test-server
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install dependencies
+        working-directory: ./server
+        run: npm ci
+
+      - name: Build server
+        working-directory: ./server
+        run: npm run build
+
+      - name: Upload server build artifacts
+        uses: actions/upload-artifact@v3
+        with:
+          name: server-dist
+          path: server/dist/
+
+  build-client:
+    name: Build Flutter Client
+    needs: test-client
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        platform: [web, android]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+
+      - name: Setup Java (for Android)
+        if: matrix.platform == 'android'
+        uses: actions/setup-java@v3
+        with:
+          distribution: 'zulu'
+          java-version: '11'
+
+      - name: Get dependencies
+        working-directory: ./client_flutter
+        run: flutter pub get
+
+      - name: Build for Web
+        if: matrix.platform == 'web'
+        working-directory: ./client_flutter
+        run: flutter build web --release
+
+      - name: Build for Android
+        if: matrix.platform == 'android'
+        working-directory: ./client_flutter
+        run: flutter build apk --release
+
+      - name: Upload web build
+        if: matrix.platform == 'web'
+        uses: actions/upload-artifact@v3
+        with:
+          name: web-build
+          path: client_flutter/build/web/
+
+      - name: Upload Android build
+        if: matrix.platform == 'android'
+        uses: actions/upload-artifact@v3
+        with:
+          name: android-apk
+          path: client_flutter/build/app/outputs/flutter-apk/
+
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+
+      - name: Setup Node.js for server security scan
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Run npm audit for server
+        working-directory: ./server
+        run: npm audit --audit-level moderate
+
+  load-test:
+    name: Load Testing
+    needs: [test-server, test-client]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: shing_load_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install dependencies
+        working-directory: ./server
+        run: npm ci
+
+      - name: Start server
+        working-directory: ./server
+        run: |
+          npm run start &
+          sleep 10
+        env:
+          POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/shing_load_test
+          REDIS_URL: redis://localhost:6379
+          JWT_SECRET: test-secret-key
+          NODE_ENV: test
+
+      - name: Install Artillery
+        run: npm install -g artillery
+
+      - name: Run load tests
+        run: |
+          # Create a simple load test config
+          cat > load-test.yml << EOF
+          config:
+            target: 'http://localhost:3000'
+            phases:
+              - duration: 60
+                arrivalRate: 10
+          scenarios:
+            - name: "WebSocket connections"
+              weight: 100
+              engine: ws
+              flow:
+                - connect:
+                    url: "ws://localhost:3001"
+                - send: '{"op":"REQ","type":"auth.login","data":{"jwt":"test"}}'
+                - think: 5
+          EOF
+          artillery run load-test.yml
+
+  deploy-staging:
+    name: Deploy to Staging
+    needs: [build-server, build-client, security-scan]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/develop'
+
+    steps:
+      - name: Deploy to staging
+        run: |
+          echo "Deploying to staging environment"
+          # In a real setup, this would deploy to staging infrastructure
+
+  deploy-production:
+    name: Deploy to Production
+    needs: [build-server, build-client, security-scan, load-test]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+
+    environment:
+      name: production
+      url: https://shinghasibu.shing
+
+    steps:
+      - name: Deploy to production
+        run: |
+          echo "Deploying to production environment"
+          # In a real setup, this would:
+          # 1. Deploy server to Kubernetes cluster
+          # 2. Deploy web client to CDN
+          # 3. Run blue-green deployment
+          # 4. Update DNS if needed
+          # 5. Run smoke tests
+
+  notify:
+    name: Notify Team
+    needs: [deploy-production]
+    runs-on: ubuntu-latest
+    if: always()
+
+    steps:
+      - name: Notify on success
+        if: ${{ needs.deploy-production.result == 'success' }}
+        run: |
+          echo "✅ Production deployment successful!"
+          # In a real setup, send Slack/Discord notification
+
+      - name: Notify on failure
+        if: ${{ needs.deploy-production.result == 'failure' }}
+        run: |
+          echo "❌ Production deployment failed!"
+          # In a real setup, send alert notification

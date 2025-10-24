@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Shing Hasibu Shing - Web Client</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            color: white;
+        }
+        .container {
+            background: rgba(255, 255, 255, 0.1);
+            padding: 30px;
+            border-radius: 15px;
+            backdrop-filter: blur(10px);
+            text-align: center;
+        }
+        .game-title {
+            font-size: 2.5em;
+            margin-bottom: 10px;
+            color: #fff;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+        }
+        .subtitle {
+            font-size: 1.2em;
+            margin-bottom: 30px;
+            opacity: 0.9;
+        }
+        .status {
+            background: rgba(255, 255, 255, 0.2);
+            padding: 15px;
+            border-radius: 10px;
+            margin: 20px 0;
+        }
+        .btn {
+            background: linear-gradient(45deg, #4CAF50, #45a049);
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            margin: 10px;
+            border-radius: 25px;
+            cursor: pointer;
+            font-size: 16px;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+        }
+        .btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(0,0,0,0.3);
+        }
+        .btn:disabled {
+            background: #666;
+            cursor: not-allowed;
+            transform: none;
+        }
+        .form-group {
+            margin: 15px 0;
+            text-align: left;
+        }
+        .form-group label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+        }
+        .form-group input {
+            width: 100%;
+            padding: 10px;
+            border: none;
+            border-radius: 5px;
+            font-size: 16px;
+        }
+        .game-info {
+            background: rgba(255, 255, 255, 0.1);
+            padding: 20px;
+            border-radius: 10px;
+            margin: 20px 0;
+            text-align: left;
+        }
+        .success {
+            background: rgba(76, 175, 80, 0.3);
+        }
+        .error {
+            background: rgba(244, 67, 54, 0.3);
+        }
+        .hidden {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1 class="game-title">🎮 Shing Hasibu Shing</h1>
+        <p class="subtitle">Multiplayer Card Game</p>
+        
+        <div id="server-status" class="status">
+            <strong>Server Status:</strong> <span id="status-text">Checking...</span>
+        </div>
+
+        <div id="auth-section">
+            <h3>Join the Game</h3>
+            <div class="form-group">
+                <label for="handle">Username (3-16 characters):</label>
+                <input type="text" id="handle" placeholder="Enter your handle" maxlength="16">
+            </div>
+            <div class="form-group">
+                <label for="password">Password:</label>
+                <input type="password" id="password" placeholder="Enter password">
+            </div>
+            <button class="btn" onclick="register()">Register & Play</button>
+            <button class="btn" onclick="login()">Login</button>
+        </div>
+
+        <div id="game-section" class="hidden">
+            <h3>Welcome, <span id="username"></span>!</h3>
+            <p>Ready to play Shing Hasibu Shing?</p>
+            <button class="btn" onclick="quickMatch()">Quick Match</button>
+            <button class="btn" onclick="logout()">Logout</button>
+        </div>
+
+        <div class="game-info">
+            <h4>🎯 How to Play:</h4>
+            <ul>
+                <li><strong>Objective:</strong> Bet on whether the hidden card is SHING or BLANK</li>
+                <li><strong>Setup:</strong> 4-8 players, 1 SHING card + 7 BLANK cards</li>
+                <li><strong>Rounds:</strong> Ante → Bet/Pass → Call → Declare → Reveal</li>
+                <li><strong>Win:</strong> Correct declarations split the pot!</li>
+            </ul>
+        </div>
+
+        <div class="game-info">
+            <h4>🔧 Technical Info:</h4>
+            <p><strong>Server:</strong> NestJS + TypeScript + SQLite</p>
+            <p><strong>Client:</strong> Flutter (Web/iOS/Android)</p>
+            <p><strong>Protocol:</strong> WebSocket + REST API</p>
+            <p><strong>Security:</strong> JWT Auth + Commit-Reveal RNG</p>
+        </div>
+    </div>
+
+    <script>
+        let authToken = null;
+        let userId = null;
+
+        // Check server status
+        async function checkServerStatus() {
+            try {
+                const response = await fetch('http://localhost:3000/v1/auth/me', {
+                    method: 'GET'
+                });
+                document.getElementById('status-text').textContent = '✅ Online';
+                document.getElementById('server-status').className = 'status success';
+            } catch (error) {
+                document.getElementById('status-text').textContent = '❌ Offline';
+                document.getElementById('server-status').className = 'status error';
+            }
+        }
+
+        async function register() {
+            const handle = document.getElementById('handle').value;
+            const password = document.getElementById('password').value;
+
+            if (!handle || handle.length < 3) {
+                alert('Please enter a username with at least 3 characters');
+                return;
+            }
+
+            try {
+                const response = await fetch('http://localhost:3000/v1/auth/register', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        handle,
+                        password,
+                        countryCode: 'US'
+                    }),
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    authToken = data.accessJwt;
+                    userId = data.user.id;
+                    document.getElementById('username').textContent = data.user.handle;
+                    showGameSection();
+                    alert('✅ Registration successful!');
+                } else {
+                    alert('❌ Registration failed: ' + (data.message || 'Unknown error'));
+                }
+            } catch (error) {
+                alert('❌ Error: ' + error.message);
+            }
+        }
+
+        async function login() {
+            const handle = document.getElementById('handle').value;
+            const password = document.getElementById('password').value;
+
+            try {
+                const response = await fetch('http://localhost:3000/v1/auth/login', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ handle, password }),
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    authToken = data.accessJwt;
+                    userId = data.user.id;
+                    document.getElementById('username').textContent = data.user.handle;
+                    showGameSection();
+                    alert('✅ Login successful!');
+                } else {
+                    alert('❌ Login failed: ' + (data.message || 'Unknown error'));
+                }
+            } catch (error) {
+                alert('❌ Error: ' + error.message);
+            }
+        }
+
+        function quickMatch() {
+            alert('🚀 Quick Match feature requires WebSocket connection.\n\nTo play the full game:\n1. Install Flutter: brew install flutter\n2. Run: flutter run -d web\n3. Open the Flutter app in your browser');
+        }
+
+        function logout() {
+            authToken = null;
+            userId = null;
+            showAuthSection();
+        }
+
+        function showGameSection() {
+            document.getElementById('auth-section').className = 'hidden';
+            document.getElementById('game-section').className = '';
+        }
+
+        function showAuthSection() {
+            document.getElementById('auth-section').className = '';
+            document.getElementById('game-section').className = 'hidden';
+        }
+
+        // Initialize
+        checkServerStatus();
+        setInterval(checkServerStatus, 30000); // Check every 30 seconds
+    </script>
+</body>
+</html>
